@@ -45,6 +45,9 @@ def detect(db, event):
     watermark = db.scalar(select(func.max(Event.occurred_at)).where(
         Event.kind == event.kind, Event.actor == event.actor,
         Event.source_ip == event.source_ip, Event.service == event.service))
+    if watermark is None:
+        # The event must be flushed before detection; without it there is nothing to correlate.
+        return None
     if event.occurred_at < watermark - timedelta(minutes=minutes):
         return None
     candidates = list(db.scalars(select(Event).where(

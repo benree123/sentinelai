@@ -12,3 +12,27 @@
 :focus-visible{outline:2px solid #8ad7c1;outline-offset:3px}.loading{min-height:120px}.error>.secondary{margin-left:auto}.lab-intro{background:#192d36}
 
 .demo-entry{display:grid;gap:10px;margin-bottom:14px}.demo-entry small{color:#5c6b7e;text-align:center}.demo-entry .auth-divider{margin:8px 0 0}.demo-banner{display:flex;gap:10px;align-items:flex-start;margin-bottom:18px}
+
+/* Review polish: keep the account control visible, align toolbars and new controls. */
+.sidebar{padding-bottom:18px}
+@media(min-width:851px) and (max-height:960px){.sidebar{padding-top:22px}.workspace-chip{margin:22px 0 22px}.sidebar nav{gap:2px}.sidebar nav button{padding-top:9px;padding-bottom:9px}.sidebar-bottom .lab-box{display:none}.sidebar-bottom{padding-top:16px}}
+.table-toolbar{align-items:center;flex-wrap:wrap}
+.toolbar-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.panel-header .toolbar-actions{margin-left:auto}
+.compact-select{width:auto;min-width:150px;padding:7px 30px 7px 10px;font-size:11px;border-radius:5px;background-color:#131b26;border-color:#2b3646;color:#c3cedc}
+.search{height:32px}.search input{font-size:11px}
+.search kbd{font-family:Consolas,monospace;font-size:10px;color:#7d8da3;border:1px solid #33404f;border-radius:4px;padding:1px 6px;line-height:16px}
+.search:focus-within{border-color:#4e9978}.search:focus-within kbd{display:none}
+.toolbar-actions .secondary{padding:7px 12px;font-size:11px;height:32px}
+.panel-footer.centered{justify-content:center}.panel-footer.centered .secondary{font-size:11px}
+.toast{align-items:center;max-width:min(680px,92vw)}
+.toast.alert{background:#43232c;border-color:#a64b5f;color:#ffd1da}
+.toast .text-button{color:inherit;font-weight:600;margin-left:6px;white-space:nowrap}
+.rule-card h2{text-transform:none}
+.rule-meta{display:flex;align-items:center;gap:10px;margin:-2px 0 12px}.rule-meta code{color:#7f93aa}
+.rule-footnote{grid-column:1/-1;margin-top:4px}
+.access-button{min-width:112px}
+.access-button.danger:hover{border-color:#a64b5f;color:#ffc4cf}
+.health-grid,.session-list{grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
+.invite-form label{align-self:end}
+@media(max-width:600px){.toolbar-actions{width:100%}.toolbar-actions .search,.toolbar-actions .compact-select{flex:1 1 100%;width:100%}.health-grid,.session-list{grid-template-columns:1fr}.search kbd{display:none}}

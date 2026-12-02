@@ -22,3 +22,8 @@ def test_invalid_model_content_falls_back(monkeypatch,field):
     assert result['mode']=='evidence_briefing'
     assert 'invalid output' in result['limitations']
     assert result['evidence_ids']==[]
+
+@pytest.mark.parametrize('encoded',['', 'not-a-hash', 'md5$1$00$00', 'pbkdf2_sha256$x$00$00', 'pbkdf2_sha256$1000$zz$00'])
+def test_malformed_password_hash_is_rejected_not_raised(encoded):
+    from app.security import verify_password
+    assert verify_password('anything', encoded) is False

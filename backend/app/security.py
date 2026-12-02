@@ -33,8 +33,14 @@ def hash_password(password: str) -> str:
     return f'pbkdf2_sha256$600000${salt}${derived.hex()}'
 
 def verify_password(password: str, encoded: str) -> bool:
-    _, iterations, salt, expected = encoded.split('$')
-    actual = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), int(iterations)).hex()
+    try:
+        scheme, iterations, salt, expected = encoded.split('$')
+        if scheme != 'pbkdf2_sha256':
+            return False
+        rounds, salt_bytes = int(iterations), bytes.fromhex(salt)
+    except (ValueError, AttributeError):
+        return False
+    actual = hashlib.pbkdf2_hmac('sha256', password.encode(), salt_bytes, rounds).hex()
     return hmac.compare_digest(actual, expected)
 
 def token_hash(token: str) -> str:
