@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, delete, or_, select, func, update, text, e
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
+from .database import engine_options, normalize_url
 from .models import Base, User, SessionToken, Event, Incident, Evidence, Note, Audit, UserProfile, AccountToken, IncidentReport, utcnow
 from .security import hash_password, verify_password, token_hash, jwt_encode, jwt_decode
 from .detection import detect, RULES
@@ -96,8 +97,8 @@ def create_app(database_url=None, seed=True, frontend_dir=None):
     validate_configuration()
     data_dir = Path(__file__).resolve().parents[1] / 'data'
     data_dir.mkdir(exist_ok=True)
-    url = database_url or os.getenv('DATABASE_URL', 'sqlite:///' + str(data_dir / 'sentinel.db'))
-    engine = create_engine(url, connect_args={'check_same_thread': False, 'timeout': 20} if url.startswith('sqlite') else {}, pool_pre_ping=True)
+    url = normalize_url(database_url or os.getenv('DATABASE_URL', 'sqlite:///' + str(data_dir / 'sentinel.db')))
+    engine = create_engine(url, **engine_options(url))
     if engine.dialect.name == 'sqlite':
         @sa_event.listens_for(engine, 'connect')
         def sqlite_config(connection, _):

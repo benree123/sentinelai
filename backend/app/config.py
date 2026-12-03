@@ -27,6 +27,8 @@ def guest_demo_enabled():
 def validate_configuration():
     if os.getenv('SENTINEL_ENV', 'development') not in ('development', 'production'):
         raise RuntimeError('SENTINEL_ENV must be development or production')
+    if os.getenv('SENTINEL_SIGNUP_ROLE', 'analyst').strip().lower() not in ('analyst', 'viewer'):
+        raise RuntimeError('SENTINEL_SIGNUP_ROLE must be analyst or viewer')
     for name in ('COOKIE_SECURE', 'REQUIRE_EMAIL_VERIFICATION', 'SENTINEL_GUEST_DEMO'):
         if os.getenv(name, '').lower() not in ('', 'true', 'false'):
             raise RuntimeError(name + ' must be true or false')

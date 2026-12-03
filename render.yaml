@@ -25,3 +25,11 @@ services:
         sync: false
       - key: SENTINEL_PUBLIC_URL
         sync: false
+      # New self-registered accounts: analyst (can work incidents) or viewer (read-only).
+      - key: SENTINEL_SIGNUP_ROLE
+        value: analyst
+      # Email through Resend; see docs/SUPABASE_RESEND.md.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
