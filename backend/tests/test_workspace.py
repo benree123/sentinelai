@@ -125,8 +125,9 @@ def configure_mail(monkeypatch):
     return delivered
 
 
-def test_registration_requires_verification_and_starts_as_viewer(client,monkeypatch):
+def test_registration_requires_verification_and_honours_viewer_setting(client,monkeypatch):
     monkeypatch.setenv('REQUIRE_EMAIL_VERIFICATION','true')
+    monkeypatch.setenv('SENTINEL_SIGNUP_ROLE','viewer')
     delivered=configure_mail(monkeypatch)
     payload={'email':'new@example.test','display_name':'New Analyst','password':PASSWORD}
     assert client.post('/api/auth/register',json=payload,headers=HEADERS).status_code==201
@@ -154,6 +155,7 @@ def test_password_reset_is_single_use_and_revokes_sessions(client,monkeypatch):
 
 def test_email_workflows_fail_honestly_without_smtp(client,monkeypatch):
     monkeypatch.delenv('SMTP_HOST',raising=False)
+    monkeypatch.delenv('RESEND_API_KEY',raising=False)
     monkeypatch.setenv('REQUIRE_EMAIL_VERIFICATION','true')
     assert client.post('/api/auth/register',json={'email':'new@example.test','display_name':'New User','password':PASSWORD},headers=HEADERS).status_code==503
     assert client.post('/api/auth/forgot-password',json={'email':'admin@sentinel.local'},headers=HEADERS).status_code==503
@@ -238,17 +240,40 @@ def test_simulation_rejects_arbitrary_targets_and_streams_progress(client):
         assert all(e['source_ip']=='203.0.113.42' for e in events)
 
 
-def test_direct_registration_without_email_is_read_only(client, monkeypatch):
+def test_direct_registration_gets_analyst_access_but_not_admin(client, monkeypatch):
     monkeypatch.delenv('SMTP_HOST', raising=False)
+    monkeypatch.delenv('SENTINEL_SIGNUP_ROLE', raising=False)
     monkeypatch.setenv('REQUIRE_EMAIL_VERIFICATION','false')
     payload={'email':'direct@example.test','display_name':'Direct User','password':PASSWORD}
     response=client.post('/api/auth/register',json=payload,headers=HEADERS)
     assert response.status_code==201
     assert 'Sign in' in response.json()['message']
     assert client.post('/api/auth/login',json={'username':payload['email'],'password':PASSWORD},headers=HEADERS).status_code==200
+    assert client.get('/api/auth/me').json()['role']=='analyst'
+    assert client.post('/api/simulations',json={'scenario':'normal_activity'},headers=HEADERS).status_code==201
+    assert client.get('/api/admin/users').status_code==403
+
+
+def test_viewer_signup_setting_keeps_registrations_read_only(client, monkeypatch):
+    monkeypatch.setenv('REQUIRE_EMAIL_VERIFICATION','false')
+    monkeypatch.setenv('SENTINEL_SIGNUP_ROLE','viewer')
+    payload={'email':'reader@example.test','display_name':'Read Only','password':PASSWORD}
+    assert client.post('/api/auth/register',json=payload,headers=HEADERS).status_code==201
+    assert client.post('/api/auth/login',json={'username':payload['email'],'password':PASSWORD},headers=HEADERS).status_code==200
     assert client.get('/api/auth/me').json()['role']=='viewer'
     assert client.post('/api/simulations',json={'scenario':'normal_activity'},headers=HEADERS).status_code==403
-    assert client.get('/api/admin/users').status_code==403
+
+
+def test_registration_accepts_chosen_username_for_sign_in(client, monkeypatch):
+    monkeypatch.setenv('REQUIRE_EMAIL_VERIFICATION','false')
+    payload={'email':'casey@example.test','display_name':'Casey','password':PASSWORD,'username':'Casey.SOC'}
+    assert client.post('/api/auth/register',json=payload,headers=HEADERS).status_code==201
+    result=client.post('/api/auth/login',json={'username':'casey.soc','password':PASSWORD},headers=HEADERS)
+    assert result.status_code==200 and result.json()['username']=='casey.soc'
+    taken={'email':'other@example.test','display_name':'Other','password':PASSWORD,'username':'casey.soc'}
+    assert client.post('/api/auth/register',json=taken,headers=HEADERS).status_code==409
+    for bad in ['ab','admin','user-123','has space','x'*40]:
+        assert client.post('/api/auth/register',json={**taken,'username':bad},headers=HEADERS).status_code==422
 
 
 def test_production_configuration_fails_closed(monkeypatch):

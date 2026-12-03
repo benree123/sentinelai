@@ -1,8 +1,6 @@
 """Account lifecycle and analyst workspace endpoints."""
-import asyncio, os, secrets, smtplib, ssl
+import asyncio, os, re, secrets
 from datetime import timedelta
-from email.message import EmailMessage
-from urllib.parse import urlencode, urlparse
 import httpx
 from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
@@ -12,6 +10,7 @@ from .security import hash_password, token_hash, jwt_encode, jwt_decode
 from .analysis import analyze
 from typing import Literal
 from .config import secure_cookies, require_verification, origin_allowed, production, guest_demo_enabled
+from . import mailer
 
 class EmailInput(BaseModel):
     email: str = Field(min_length=5, max_length=254)
@@ -23,9 +22,29 @@ class EmailInput(BaseModel):
             raise ValueError('Enter a valid email address')
         return value
 
+USERNAME = re.compile(r'^[a-z0-9][a-z0-9_.-]{2,31}$')
+
 class Registration(EmailInput):
     display_name: str = Field(min_length=2, max_length=120)
     password: str = Field(min_length=12, max_length=128)
+    username: str | None = Field(default=None, max_length=32)
+
+    @field_validator('username')
+    @classmethod
+    def username_format(cls, value):
+        if value is None or not value.strip():
+            return None
+        value = value.strip().lower()
+        if not USERNAME.fullmatch(value) or value.startswith('user-') or value in RESERVED_USERNAMES:
+            raise ValueError('Username must be 3-32 characters: lowercase letters, numbers, dots, dashes or underscores')
+        return value
+
+RESERVED_USERNAMES = {'admin','administrator','root','system','guest','registration','support','security','sentinel','sentinelai'}
+
+
+def signup_role():
+    # New self-registered accounts can work incidents by default; set SENTINEL_SIGNUP_ROLE=viewer for read-only sign-ups.
+    return 'viewer' if os.getenv('SENTINEL_SIGNUP_ROLE','analyst').strip().lower()=='viewer' else 'analyst'
 
 class TokenInput(BaseModel):
     token: str = Field(min_length=20, max_length=200)
@@ -46,28 +65,17 @@ class CopilotInput(BaseModel):
 
 
 def mail_ready():
-    return all(os.getenv(k) for k in ['SMTP_HOST','SMTP_FROM','SENTINEL_PUBLIC_URL'])
+    return mailer.ready()
+
+
+def require_mail(message):
+    if not mailer.ready():
+        raise HTTPException(503, message)
 
 
 def send_account_mail(email, token, purpose):
-    if not mail_ready():
-        raise HTTPException(503, 'Email delivery is not configured. Ask your administrator to configure SMTP.')
-    base = os.environ['SENTINEL_PUBLIC_URL'].rstrip('/')
-    if urlparse(base).scheme!='https' and not (urlparse(base).scheme=='http' and urlparse(base).hostname in ['localhost','127.0.0.1']):
-        raise HTTPException(503, 'Account email requires an HTTPS public URL')
-    message = EmailMessage()
-    message['From'] = os.environ['SMTP_FROM']
-    message['To'] = email
-    message['Subject'] = 'SentinelAI — '+('verify your email' if purpose=='verify' else 'set your password')
-    message.set_content('Open this link to continue: '+base+'/?'+urlencode({'account_action':purpose,'token':token})+'\nThis link expires in 30 minutes. If you did not request it, ignore this email.')
-    try:
-        with smtplib.SMTP(os.environ['SMTP_HOST'], int(os.getenv('SMTP_PORT','587')), timeout=10) as smtp:
-            smtp.starttls(context=ssl.create_default_context())
-            if os.getenv('SMTP_USERNAME'):
-                smtp.login(os.environ['SMTP_USERNAME'], os.environ['SMTP_PASSWORD'])
-            smtp.send_message(message)
-    except (OSError, smtplib.SMTPException):
-        raise HTTPException(503, 'Email delivery failed. Try again later.')
+    """Queue an account email. Call only after the transaction that stored the token has committed."""
+    mailer.queue(mailer.account_mail(email, token, purpose))
 
 
 def install_workspace(app, sessions, engine, permit, current_user, db_dependency, broadcast, jwt_key, writer_lock, prepare_guest_demo, session_user):
@@ -98,7 +106,7 @@ def install_workspace(app, sessions, engine, permit, current_user, db_dependency
 
     @app.get('/api/auth/config')
     def auth_config():
-        return {'verification_required':require_verification(),'email_enabled':mail_ready(),'google_enabled':False,'microsoft_enabled':False, 'mfa_enabled':False,'local_demo':not production(),'guest_demo':guest_demo_enabled(),'access_minutes':15,'refresh_days':7}
+        return {'verification_required':require_verification(),'email_enabled':mail_ready(),'google_enabled':False,'microsoft_enabled':False, 'mfa_enabled':False,'local_demo':not production(),'guest_demo':guest_demo_enabled(),'signup_role':signup_role(),'access_minutes':15,'refresh_days':7}
 
     @app.post('/api/auth/demo')
     async def demo_login(request:Request,response:Response,db=Depends(db_dependency)):
@@ -167,32 +175,35 @@ def install_workspace(app, sessions, engine, permit, current_user, db_dependency
     def register(payload:Registration,request:Request,db=Depends(db_dependency)):
         public_limit(request)
         verification = require_verification()
-        if verification and not mail_ready():
-            raise HTTPException(503,'Account registration requires configured email verification')
+        if verification:
+            require_mail('Account registration requires configured email verification')
         writer_lock(db)
         if db.scalar(select(UserProfile).where(UserProfile.email==payload.email)):
             return {'message':'If this address is eligible, verification instructions will be sent.' if verification else 'Account request processed. Sign in with your email and password.'}
-        user=User(username='user-'+secrets.token_hex(8),role='viewer',password_hash=hash_password(payload.password))
+        if payload.username and db.scalar(select(User.id).where(User.username==payload.username)):
+            raise HTTPException(409,'That username is taken; choose another')
+        role=signup_role()
+        user=User(username=payload.username or 'user-'+secrets.token_hex(8),role=role,password_hash=hash_password(payload.password))
         db.add(user);db.flush()
         db.add(UserProfile(user_id=user.id,email=payload.email,display_name=payload.display_name,verified=not verification))
-        if verification:
-            raw=account_token(db,user,'verify')
-            send_account_mail(payload.email,raw,'verify')
-        db.add(Audit(actor='registration',action='auth.registered',target=f'user:{user.id}',detail='Viewer role; '+('pending email verification' if verification else 'direct registration; email ownership not checked')))
+        raw=account_token(db,user,'verify') if verification else None
+        db.add(Audit(actor='registration',action='auth.registered',target=f'user:{user.id}',detail=role.title()+' role; '+('pending email verification' if verification else 'direct registration; email ownership not checked')))
         db.commit()
+        if raw:
+            send_account_mail(payload.email,raw,'verify')
         return {'message':'If this address is eligible, verification instructions will be sent.' if verification else 'Account request processed. Sign in with your email and password.'}
 
     @app.post('/api/auth/forgot-password')
     def forgot(payload:EmailInput,request:Request,db=Depends(db_dependency)):
         public_limit(request)
-        if not mail_ready():
-            raise HTTPException(503,'Password recovery requires configured email delivery')
+        require_mail('Password recovery requires configured email delivery')
         writer_lock(db)
         profile=db.scalar(select(UserProfile).where(UserProfile.email==payload.email))
         if profile:
             user=db.get(User,profile.user_id)
-            send_account_mail(payload.email,account_token(db,user,'reset'),'reset')
+            raw=account_token(db,user,'reset')
             db.commit()
+            send_account_mail(payload.email,raw,'reset')
         return {'message':'If an account matches, a recovery email will be sent.'}
 
     def consume_token(db,raw,purpose):
@@ -254,17 +265,17 @@ def install_workspace(app, sessions, engine, permit, current_user, db_dependency
 
     @app.post('/api/admin/users/invite',status_code=201)
     def invite(payload:InviteInput,user=Depends(permit('admin')),db=Depends(db_dependency)):
-        if not mail_ready():
-            raise HTTPException(503,'Invitations require configured SMTP email delivery')
+        require_mail('Invitations require configured email delivery (Resend or SMTP)')
         writer_lock(db)
         if db.scalar(select(UserProfile).where(UserProfile.email==payload.email)):
             raise HTTPException(409,'Email already belongs to an account')
         target=User(username='user-'+secrets.token_hex(8),role=payload.role,password_hash=hash_password(secrets.token_urlsafe(32)))
         db.add(target);db.flush()
         db.add(UserProfile(user_id=target.id,email=payload.email,display_name=payload.display_name,verified=False))
-        send_account_mail(payload.email,account_token(db,target,'reset'),'reset')
+        raw=account_token(db,target,'reset')
         db.add(Audit(actor=user['username'],action='user.invited',target=f'user:{target.id}',detail='Invitation sent; '+payload.role))
         db.commit()
+        send_account_mail(payload.email,raw,'invite')
         return {'message':'Invitation sent.'}
 
     @app.get('/api/analytics')

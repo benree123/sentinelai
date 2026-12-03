@@ -40,9 +40,11 @@ Never commit credentials or share them in screenshots.
 
 First startup seeds admin, manager, analyst, and viewer with the bootstrap
 password. Keep it private: it grants administrator access. Do not publish it
-as a visitor login. Registration grants viewer access without proving email
-ownership. SMTP recovery/invitations and actual local-model inference are not
-configured by this deployment. The guest demo signs visitors into a shared, restricted analyst account with sample incidents. Guests can investigate, use the evidence assistant, export reports and run rate-limited simulations. They cannot write notes, manage sessions or open administrator pages. Enabling it also deletes simulated and sample incidents and events after two hours, whenever a guest signs in, so use it only on a demo database.
+as a visitor login. Registration grants analyst access (set `SENTINEL_SIGNUP_ROLE=viewer` for
+read-only sign-ups) without proving email ownership unless
+`REQUIRE_EMAIL_VERIFICATION=true`. To move the database to Supabase and turn on
+email through Resend, follow [Supabase + Resend](SUPABASE_RESEND.md). Local-model
+inference is not configured by this deployment. The guest demo signs visitors into a shared, restricted analyst account with sample incidents. Guests can investigate, use the evidence assistant, export reports and run rate-limited simulations. They cannot write notes, manage sessions or open administrator pages. Enabling it also deletes simulated and sample incidents and events after two hours, whenever a guest signs in, so use it only on a demo database.
 
 ## Verify before sharing
 

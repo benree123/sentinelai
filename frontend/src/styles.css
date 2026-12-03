@@ -36,3 +36,5 @@
 .health-grid,.session-list{grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
 .invite-form label{align-self:end}
 @media(max-width:600px){.toolbar-actions{width:100%}.toolbar-actions .search,.toolbar-actions .compact-select{flex:1 1 100%;width:100%}.health-grid,.session-list{grid-template-columns:1fr}.search kbd{display:none}}
+.optional{color:#7d8da3;font-weight:400}
+.field-hint{display:block;margin-top:6px;color:#7d8da3;font-size:11px;font-weight:400}
