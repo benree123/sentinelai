@@ -340,8 +340,11 @@ def create_app(database_url=None, seed=True, frontend_dir=None):
 
     @app.post('/api/auth/logout')
     async def logout(request: Request, response: Response, user=Depends(permit('admin','manager','analyst','viewer')), db=Depends(db_dependency)):
-        session = db.get(SessionToken, token_hash(jwt_decode(request.cookies[COOKIE], jwt_key)))
-        db.delete(session)
+        session_id = jwt_decode(request.cookies.get(COOKIE, ''), jwt_key)
+        session = db.get(SessionToken, token_hash(session_id)) if session_id else None
+        if session:
+            # A concurrent logout or revocation may already have removed it.
+            db.delete(session)
         db.add(Audit(actor=user['username'], action='auth.logout', target='session', detail='Session revoked'))
         db.commit()
         response.delete_cookie(COOKIE)
@@ -401,17 +404,21 @@ def create_app(database_url=None, seed=True, frontend_dir=None):
 
     @app.patch('/api/incidents/{incident_id}')
     async def change(incident_id: int, payload: IncidentChange, user=Depends(permit('admin','manager','analyst')), db=Depends(db_dependency)):
-        if payload.assigned_to and not db.scalar(select(User.id).where(User.username==payload.assigned_to, User.role.in_(['admin','manager','analyst']))):
-            raise HTTPException(422, 'Assignee must be an existing analyst or administrator')
+        if payload.assigned_to and not db.scalar(select(User.id).join(UserProfile, UserProfile.user_id==User.id).where(
+                User.username==payload.assigned_to, User.role.in_(['admin','manager','analyst']),
+                UserProfile.state=='active', UserProfile.verified==True)):
+            raise HTTPException(422, 'Assignee must be an active analyst, manager or administrator')
         incident = db.get(Incident, incident_id)
         if not incident:
             raise HTTPException(404, 'Incident not found')
+        # Omitting assigned_to keeps the current owner; send null explicitly to unassign.
+        assignee = payload.assigned_to if 'assigned_to' in payload.model_fields_set else incident.assigned_to
         transitions = {'open': ['open','investigating','dismissed'], 'investigating': ['investigating','contained','escalated','resolved','dismissed'], 'contained': ['contained','investigating','escalated','resolved'], 'escalated': ['escalated','investigating','contained','resolved'], 'resolved': [], 'dismissed': []}
         if payload.status not in transitions[incident.status]:
             raise HTTPException(409, 'Invalid status transition; investigate before resolving. Closed incidents are immutable.')
         previous_status = incident.status
         result = db.execute(update(Incident).where(Incident.id==incident_id, Incident.version==payload.version).values(
-            status=payload.status, assigned_to=payload.assigned_to, version=Incident.version+1, updated_at=utcnow()))
+            status=payload.status, assigned_to=assignee, version=Incident.version+1, updated_at=utcnow()))
         if result.rowcount != 1:
             raise HTTPException(409, 'Incident changed since you opened it; refresh and retry')
         db.add(Audit(actor=user['username'], action='incident.updated', target=f'incident:{incident_id}', detail=f'{previous_status} -> {payload.status}: {payload.reason}'))
@@ -461,7 +468,7 @@ def create_app(database_url=None, seed=True, frontend_dir=None):
         return {'events': db.scalar(select(func.count()).select_from(Event)), 'events_today': db.scalar(select(func.count()).select_from(Event).where(Event.occurred_at>=utcnow().replace(hour=0,minute=0,second=0,microsecond=0))),
             'active_incidents': db.scalar(select(func.count()).select_from(Incident).where(active)),
             'critical': severity.get('critical',0), 'investigating': db.scalar(select(func.count()).select_from(Incident).where(Incident.status=='investigating')),
-            'severity': severity, 'trend': buckets, 'rules': [{'id': r[0], 'kind': k, 'score': r[1], 'threshold': r[4], 'window_minutes': r[5]} for k,r in RULES.items()]}
+            'severity': severity, 'trend': buckets, 'rules': [{'id': r[0], 'kind': k, 'title': r[3], 'severity': r[2], 'score': r[1], 'threshold': r[4], 'window_minutes': r[5]} for k,r in RULES.items()]}
 
     @app.post('/api/simulations', status_code=201)
     async def simulate(payload: SimulationInput, user=Depends(permit('admin','manager','analyst'))):

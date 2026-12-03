@@ -221,3 +221,32 @@ def test_successful_logins_do_not_consume_the_address_limit(client):
 def test_signed_out_admin_page_returns_the_app_shell(client):
     assert client.get('/admin/users').status_code in (200,503)
     assert client.get('/api/admin/users').status_code==401
+
+def test_status_change_without_assignee_keeps_current_owner(client):
+    login(client);item=incident(client);path='/api/incidents/'+str(item['id'])
+    assert client.patch(path,json={'status':'investigating','version':item['version'],'assigned_to':'analyst','reason':'Taking ownership'},headers=HEADERS).status_code==200
+    item=client.get(path).json()
+    assert client.patch(path,json={'status':'contained','version':item['version'],'reason':'Owner confirmed containment'},headers=HEADERS).status_code==200
+    assert client.get(path).json()['assigned_to']=='analyst'
+    item=client.get(path).json()
+    assert client.patch(path,json={'status':'contained','version':item['version'],'assigned_to':None,'reason':'Returning to the queue'},headers=HEADERS).status_code==200
+    assert client.get(path).json()['assigned_to'] is None
+
+def test_suspended_user_cannot_be_assigned(client):
+    login(client);item=incident(client)
+    users={u['username']:u for u in client.get('/api/admin/users').json()['items']}
+    assert client.patch('/api/admin/users/'+str(users['analyst']['id']),json={'role':'analyst','state':'suspended'},headers=HEADERS).status_code==200
+    result=client.patch('/api/incidents/'+str(item['id']),json={'status':'investigating','version':item['version'],'assigned_to':'analyst','reason':'Assigning a suspended user'},headers=HEADERS)
+    assert result.status_code==422
+
+def test_logout_twice_does_not_fail(client):
+    login(client)
+    token=client.cookies.get('sentinel_session')
+    assert client.post('/api/auth/logout',headers=HEADERS).status_code==200
+    client.cookies.set('sentinel_session',token)
+    assert client.post('/api/auth/logout',headers=HEADERS).status_code==401
+
+def test_dashboard_rules_include_display_names(client):
+    login(client)
+    rules=client.get('/api/dashboard').json()['rules']
+    assert all(r['title'] and r['severity'] in ('low','medium','high','critical') for r in rules)
